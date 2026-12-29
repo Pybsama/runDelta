@@ -84,6 +84,24 @@ class CliTest(unittest.TestCase):
             self.assertEqual(db.get(2)["streams"]["stdout"]["text"].splitlines(), ["second"])
         self.assertNotIn("\x1b", self.invoke("diff", "1", "2", "--color", "never"))
 
+    def test_empty_history_keeps_hint_off_stdout(self):
+        for args in (["history"], ["history", "--limit", "2"], ["history", "--limit", "5"]):
+            with self.subTest(args=args):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(main(args), 0)
+                self.assertEqual(out.getvalue(), " ID   Started (UTC)         Exit    Time   Baseline   Command\n")
+                self.assertEqual(err.getvalue(), "No runs here yet. Try rundelta record -- python --version\n")
+                self.assertFalse(Path(".rundelta").exists())
+
+    def test_saved_history_needs_no_hint(self):
+        self.invoke("record", "--quiet", *self.command)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(main(["history"]), 0)
+        self.assertIn("first", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
+
     def test_read_commands_leave_history_directory_alone(self):
         self.invoke("history")
         self.invoke("diff", "1", "2", code=2)
@@ -96,9 +114,6 @@ class CliTest(unittest.TestCase):
         self.assertFalse(ignore.exists())
 
     def test_history_limit(self):
-        header = self.invoke("history", "--limit", "2").splitlines()
-        self.assertEqual(len(header), 1)
-        self.assertFalse(Path(".rundelta").exists())
         for name in ("one", "two", "three"):
             self.invoke("record", "--quiet", "--name", name, *self.command)
         rows = self.invoke("history").splitlines()
@@ -116,6 +131,32 @@ class CliTest(unittest.TestCase):
                     main(["history", "--limit", limit])
                 self.assertEqual(result.exception.code, 2)
                 self.assertIn("--limit", error.getvalue())
+
+    def test_invalid_diff_ids(self):
+        for position in (0, 1):
+            for invalid in ("0", "-1", str(2**63), "1.5", "abc"):
+                ids = ["1", "1"]
+                ids[position] = invalid
+                error = io.StringIO()
+                with self.subTest(position=position, invalid=invalid), redirect_stderr(error):
+                    with patch("rundelta.cli.History", wraps=History) as history:
+                        with self.assertRaises(SystemExit) as result:
+                            main(["diff", *ids])
+                        self.assertEqual(result.exception.code, 2)
+                        history.assert_not_called()
+                    self.assertIn(("before", "after")[position], error.getvalue())
+                    self.assertEqual(list(Path.cwd().iterdir()), [])
+
+    def test_diff_id_boundary_and_missing_run(self):
+        maximum = str(2**63 - 1)
+        self.assertIn(f"No run #{maximum} in this directory.",
+                      self.invoke("diff", maximum, "1", code=2))
+        self.assertEqual(list(Path.cwd().iterdir()), [])
+        self.invoke("record", "--quiet", *self.command)
+        self.assertIn(f"No run #{maximum} in this directory.",
+                      self.invoke("diff", "1", maximum, code=2))
+        self.assertIn("No run #2 in this directory.",
+                      self.invoke("diff", "1", "2", code=2))
 
     def test_failed_command(self):
         self.invoke("record", "--quiet", *self.command)
@@ -147,6 +188,33 @@ class CliTest(unittest.TestCase):
         self.invoke("diff", "1", "2", "--html", "other.html", code=2)
         self.assertEqual(Path("other.html").read_text(), "unrelated")
 
+    def test_inline_diff_truncation_notice_in_terminal_and_html(self):
+        result = Path("result.txt")
+        result.write_text("before\n", encoding="utf-8")
+        self.invoke("record", "--quiet", "--watch", str(result), *self.command)
+        result.write_text("after\n" * 20 + "x" * 17_000, encoding="utf-8")
+        output = self.invoke("compare", "--quiet", "--html", "view.html")
+        report = Path("view.html").read_text(encoding="utf-8")
+        notice = "inline diff truncated at 16,384 characters"
+        summary = next(line for line in output.splitlines() if "./result.txt" in line)
+        self.assertIn("changed", summary)
+        self.assertIn(notice, summary)
+        self.assertIn(notice, report)
+        self.assertNotIn("first 32 KiB shown", report)
+        self.assertIn(notice, self.invoke("diff", "1", "2", "--fail-on-change", code=1))
+
+    def test_html_measurement_legend_follows_comparison_order(self):
+        self.invoke("record", "--quiet", *self.command)
+        self.invoke("compare", "--quiet", *self.command)
+        for before, after in ((1, 2), (2, 1)):
+            with self.subTest(before=before, after=after):
+                path = Path(f"report-{before}-{after}.html")
+                self.invoke("diff", str(before), str(after), "--html", str(path))
+                report = path.read_text(encoding="utf-8")
+                self.assertIn("Top bar: Before (gray). Bottom bar: After (purple).", report)
+                self.assertIn(f"Before &nbsp; #{before}", report)
+                self.assertIn(f"After &nbsp; #{after}", report)
+
     def test_markdown_comparison_and_privacy(self):
         result_path = Path("private-filename.txt")
         result_path.write_text("private file contents")
@@ -166,6 +234,30 @@ class CliTest(unittest.TestCase):
         self.invoke("compare", "--quiet", "--markdown", str(path),
                     "--", sys.executable, "-c", "exit(7)", code=7)
         self.assertIn("exit changes: 1", path.read_text(encoding="utf-8"))
+
+    def test_markdown_capture_warnings(self):
+        private = "private-missing.json"
+        self.invoke("record", "--quiet", *self.command)
+        self.invoke("record", "--quiet", "--metrics", private, *self.command, code=2)
+        self.invoke("record", "--quiet", "--watch", "private.txt", *self.command)
+        path = Path("summary.md")
+        for before, after, incomplete, mismatch in (
+            ("1", "1", False, False),
+            ("2", "2", True, False),
+            ("1", "3", False, True),
+            ("1", "2", True, True),
+            ("2", "1", True, True),
+        ):
+            with self.subTest(before=before, after=after):
+                self.invoke("diff", before, after, "--markdown", str(path),
+                            code=2 if incomplete else 0)
+                summary = path.read_text(encoding="utf-8")
+                header, table = summary.split("| Measurement |", 1)
+                self.assertEqual("Capture incomplete" in header, incomplete)
+                self.assertEqual("different capture settings" in header, mismatch)
+                self.assertNotIn("Warning", table)
+                for secret in (private, "private.txt", "print('first')", sys.executable):
+                    self.assertNotIn(secret, summary)
 
     def test_markdown_measurements_and_names(self):
         self.invoke("record", "--quiet", *self.command)

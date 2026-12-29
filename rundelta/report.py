@@ -84,8 +84,12 @@ def write_markdown(path, before, after, items):
     rows = [
         MARKDOWN_MARKER.rstrip(), "",
         f"## Run #{before['id']} → Run #{after['id']}", "",
-        "| Measurement | Before | After | Change |", "| --- | ---: | ---: | ---: |",
     ]
+    if before["errors"] or after["errors"]:
+        rows.extend(["**Warning: Capture incomplete.** Some changes may be missing.", ""])
+    if before["watch"] != after["watch"] or before["metrics_path"] != after["metrics_path"]:
+        rows.extend(["**Warning:** These runs used different capture settings.", ""])
+    rows.extend(["| Measurement | Before | After | Change |", "| --- | ---: | ---: | ---: |"])
     for name, unit, old, new in measurements(before, after):
         rows.append(f"| {_markdown_name(name)} | {value(old, unit)} | {value(new, unit)} "
                     f"| {delta(old, new, unit)} |")

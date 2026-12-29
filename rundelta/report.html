@@ -9,6 +9,7 @@
 <style>
 :root{--bg:#f5f6fa;--ink:#17203b;--muted:#59657b;--line:#dfe4ef;--accent:#4d48d6;--mono:ui-monospace,Consolas,monospace}
 *{box-sizing:border-box}
+:root{color-scheme:light dark}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 main,nav{width:min(100% - 40px,1024px);margin:auto}
 header{background:#151d36;color:white}
@@ -46,6 +47,7 @@ input,button{font:inherit;font-size:14px;border:1px solid #cdd5e5;background:whi
 button,summary{cursor:pointer}
 button:hover,summary:hover{background:#f0f2fc}
 input{width:min(55vw,245px)}
+#match-count{display:inline-block;white-space:nowrap}
 summary{padding:16px 18px;overflow-wrap:anywhere}
 b{display:inline-block;margin:0 12px 0 8px;font:600 12px var(--mono);padding:4px 8px;border-radius:5px;background:#eeedff;color:var(--accent)}
 .added,.plus{color:#06634a;background:#dff9ef}
@@ -56,6 +58,19 @@ pre span{padding:0 20px;display:block;min-height:1.7em}
 #empty{padding:20px;color:var(--muted)}
 footer{font-size:13px;padding-top:18px;margin-top:32px}
 @media(max-width:680px){.runs{grid-template-columns:1fr}td,th{padding:12px 8px}.bars{display:none}table{font-size:12px}main,nav{width:calc(100% - 24px)}nav small{font-size:10px}}
+@media(prefers-color-scheme:dark){
+:root{--bg:#0f1220;--ink:#e6e9f5;--muted:#a7b0c6;--line:#2c3350;--accent:#a5a1ff}
+p{color:#ffd9a0;background:#3a2a0c}
+article,section,input,button{background:#181c2e}
+input,button{border-color:#444d70}
+thead th,pre{background:#1d2236}
+button:hover,summary:hover{background:#252b45}
+i{background:#76829c}
+i+i{background:var(--accent)}
+b{background:#2a2856}
+.added,.plus{color:#8ce8c4;background:#0e3529}
+.removed,.minus{color:#ffadbc;background:#451b27}
+}
 </style>
 </head>
 <body>
@@ -64,12 +79,12 @@ footer{font-size:13px;padding-top:18px;margin-top:32px}
 <h1>Run #$left <span>→</span> Run #$right</h1>
 $warnings
 <div class="runs">$runs</div>
-<div class="tools"><h2>Measurements</h2><small>Gray marks the earlier run. Purple marks the later run.</small></div>
-<section><table>
+<div class="tools"><h2 id="measurements-heading">Measurements</h2><small>Top bar: Before (gray). Bottom bar: After (purple).</small></div>
+<section><table aria-labelledby="measurements-heading">
 <thead><tr><th>Metric</th><th class="bars">Relative magnitude</th><th>Before</th><th>After</th><th>Change</th></tr></thead>
 <tbody>$rows</tbody></table></section>
 <div class="tools"><h2>Output, file &amp; exit changes ($count)</h2>
-<div id="controls"><input type="search" aria-label="Filter changes" placeholder="Filter by file or text"> <button>Expand all</button></div></div>
+<div id="controls"><input type="search" aria-label="Filter changes" placeholder="Filter by file or text"> <button>Expand all</button> <small id="match-count" role="status"></small></div></div>
 <section>$details<div id="empty" role="status" hidden></div></section>
 <footer>CPU time and peak resident memory are sampled across the process tree. Brief runs may have missing samples. Changes in custom metrics are absolute. Each comparison uses a single execution per run.</footer>
 </main>
@@ -78,6 +93,7 @@ const entries = Array.from(document.querySelectorAll('details'));
 const search = document.querySelector('input');
 const button = document.querySelector('button');
 const empty = document.querySelector('#empty');
+const matchCount = document.querySelector('#match-count');
 function shouldExpand() {
   return entries.some(el => !el.hidden && !el.open);
 }
@@ -88,7 +104,12 @@ function updateButton() {
 function filter() {
   const query = search.value.toLowerCase();
   entries.forEach(el => {el.hidden = !el.textContent.toLowerCase().includes(query)});
-  empty.hidden = entries.some(el => !el.hidden);
+  const visible = entries.filter(el => !el.hidden).length;
+  empty.hidden = visible > 0;
+  const message = visible + ' of ' + entries.length + ' changes';
+  if (entries.length && matchCount.textContent !== message) {
+    matchCount.textContent = message;
+  }
   updateButton();
   empty.textContent = entries.length ? 'No matches for this filter.' : 'No output, file or exit differences.';
 }
@@ -100,6 +121,7 @@ button.addEventListener('click', () => {
   updateButton();
 });
 document.querySelector('#controls').hidden = !entries.length;
+if (entries.length) empty.removeAttribute('role');
 filter();
 </script>
 </body></html>

@@ -69,6 +69,8 @@ Open `report.html` in your browser. Expand `stdout` and `metrics.json` to inspec
 
 ## Everyday workflow
 
+Already have both runs? [Compare saved runs with `rundelta diff`](docs/saved-runs.md) without rerunning either command.
+
 To check a refactor, record the current version of your own command. After editing the code, use `compare` to rerun it with the same arguments.
 
 ```sh
@@ -166,6 +168,8 @@ only replaced if it is a generated runDelta summary.
 rundelta compare --markdown summary.md --fail-on-change
 rundelta diff 1 2 --markdown summary.md
 ```
+
+Check above the table for warnings about incomplete capture or different watch lists or metrics paths. If capture was incomplete, a zero change count can miss differences.
 
 A failing check still writes the summary. Both `--fail-on-change` and `--max-slowdown` also work with `diff`. Without checks, a read-only diff of two complete snapshots returns success even if the original commands failed.
 
